@@ -62,7 +62,7 @@ void setTargetOmniAngle(target_t * target)
 void clearOmniRotationAngleErrorIfStopped(const RobotCommandV2 * ai_cmd, const imu_t * imu, const system_t * sys, target_t * target, const motor_t * motor)
 {
   const float yaw_error = getAngleDiff(ai_cmd->target_global_theta, imu->yaw_rad);
-  const float yaw_rate = getAngleDiff(imu->yaw_rad, imu->pre_yaw_rad) * MAIN_LOOP_CYCLE;
+  const float yaw_rate = imu->yaw_rate_rad_s;
   /*
    * x方向成分は対向輪の和で相殺される。前側ペアと後側ペアの
    * y方向係数差を使い、4輪誤差から機体回転の共通成分だけを求める。

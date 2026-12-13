@@ -1,3 +1,4 @@
+// 動作モードごとの指令処理、走行・アクチュエータ制御、制御周期の診断記録を担当する。
 #include <state_func.h>
 
 #include "actuator.h"
@@ -39,7 +40,7 @@ static void captureDriveLog(
   }
 
   log->yaw_rad = imu->yaw_rad;
-  log->yaw_rate = getAngleDiff(imu->yaw_rad, imu->pre_yaw_rad) * MAIN_LOOP_CYCLE;
+  log->yaw_rate = imu->yaw_rate_rad_s;
   log->target_yaw_rps = target->yaw_rps;
   log->yaw_rps_drag = target->yaw_rps_drag;
   log->angle_clear_stable_count = target->omni_angle_clear_stable_count;
@@ -197,7 +198,7 @@ void latencyCheck(system_t * sys, debug_t * debug, RobotCommandV2 * ai_cmd, outp
 
   if (debug->latency_check.enabled) {
     debug->latency_check.rotation_target_theta = getTargetThetaInLatencyCheckMode(debug, ai_cmd);
-    output->omega = (getAngleDiff(debug->latency_check.rotation_target_theta, imu->yaw_rad) * OMEGA_GAIN_KP) - (getAngleDiff(imu->yaw_rad, imu->pre_yaw_rad) * OMEGA_GAIN_KD);
+    output->omega = (getAngleDiff(debug->latency_check.rotation_target_theta, imu->yaw_rad) * OMEGA_GAIN_KP) - (imu->yaw_rate_rad_s * (OMEGA_GAIN_KD / MAIN_LOOP_CYCLE));
 
     output->omega = clampSize(output->omega, OUTPUT_OMEGA_LIMIT);
     output->velocity[0] = 0;
@@ -311,7 +312,7 @@ void maintaskRun(
   if (sys->main_mode == MAIN_MODE_CMD_DEBUG_MODE) {
     omniStopAll(output);
     //デバッグ用に出力しないだけなのでクリアはしない
-  } else if (sys->stop_flag || ai_cmd->stop_emergency || !ai_cmd->is_vision_available || ai_cmd->elapsed_time_ms_since_last_vision > 500) {
+  } else if (sys->stop_flag || ai_cmd->stop_emergency || !ai_cmd->is_vision_available || ai_cmd->elapsed_time_ms_since_last_vision > VISION_AGE_LIMIT_MS) {
     omniStopAll(output);
   } else {
     omniMoveIndiv(output, OMNI_OUTPUT_VOLTAGE_LIMIT);

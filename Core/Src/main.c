@@ -783,7 +783,7 @@ int main(void)
           p("integ.govd %+7.2f %+7.2f ", integ.global_odom_vision_diff[0] * 1000, integ.global_odom_vision_diff[1] * 1000);
           p("integ.vbp %+5.2f %+5.2f ", integ.vision_based_position[0], integ.vision_based_position[1]);
           p("omni.gos X %+8.1f ,Y %+8.1f. ", omni.global_odom_speed[0] * 1000, omni.global_odom_speed[1] * 1000);
-          p("omgD %+6.3f ", getAngleDiff(imu.yaw_rad, imu.pre_yaw_rad) * 4000);
+          p("omgD %+6.3f ", imu.yaw_rate_rad_s);
           p("omg %+6.2f ", output.omega);
           break;
 

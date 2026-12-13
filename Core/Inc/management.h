@@ -1,3 +1,4 @@
+// 機体制御・通信・センサ・診断で共有する状態と定数を定義する。
 /*
  * management.h
  *
@@ -73,6 +74,7 @@ enum {
 
 #define MAIN_LOOP_CYCLE (500)
 #define ROBOT_INFO_CYCLE (125)
+#define VISION_AGE_LIMIT_MS (500U)
 #define PRINT_LOOP_CYCLE (60)
 #define PRINT_TUI_CYCLE (10)
 
@@ -106,10 +108,8 @@ typedef struct
 
 typedef struct
 {
-  float yaw_deg, pre_yaw_deg;
-  float yaw_rad, pre_yaw_rad;
-  float yaw_deg_diff_integral;
-  bool theta_override_flag;
+  float yaw_deg, yaw_rad;
+  float yaw_rate_rad_s;  // Vision補正を含まないジャイロ積分由来の角速度。
 } imu_t;
 typedef struct
 {

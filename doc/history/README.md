@@ -4,6 +4,7 @@
 
 | 記録 | 内容 |
 |---|---|
+| [2026-12-13 Vision角度補正の調査](2026-12-13_vision_yaw_review.md) | 単位・符号・角速度差分・観測鮮度の不具合と数値再現 |
 | [2026-10-20 文書整理](2026-10-20_documentation.md) | 担当範囲、参照方向、移行結果、未解消の実装差 |
 | [整理前のoverview](overview_before_2026-10-20.md) | 2026年8～9月のUART競合、CAN FIFO、FW更新等の実機結果と当時の説明 |
 | [整理前のbootloader](bootloader_before_2026-10-20.md) | M1導入、PRIMASK不具合、更新試験と当時の手順 |
