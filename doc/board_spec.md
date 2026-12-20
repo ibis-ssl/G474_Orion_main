@@ -150,6 +150,8 @@ FDCAN1/2はNormal、auto retransmission有効。prescaler 10、Nominal TimeSeg1/
 - 通常 duty: compare 250 または 0
 - `actuator_buzzer_frq_on()` では prescaler を周波数に応じて変更する。
 
+M0の電圧（CAN 0x210）は最初の有効値から平滑化される。未受信時や値が0のときは低電圧音が鳴らない。21 Vを超えて22.5 V未満では2,000 Hzの音と無音が202 msずつ繰り返される。21 V以下では、この低電圧音と異常音（2,200 Hzで42 msずつ発音と休止）に1秒ごとに切り替わり、各区間は発音から始まる。システム異常時は電圧にかかわらず異常音が優先される。
+
 ## NVIC 優先度
 
 | 割り込み | 優先度 |
