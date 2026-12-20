@@ -45,6 +45,7 @@
 #include "error.h"
 #include "fw_update_gateway.h"
 #include "fw_version.h"
+#include <stddef.h>
 #include "icm20602_spi.h"
 #include "odom.h"
 #include "omni_wheel.h"
@@ -55,8 +56,7 @@
 #include "util.h"
 
 /* Backup register経由で常駐bootloaderへMain更新・pending確定要求を渡す。 */
-#define BOOT_REQUEST_UPDATE UINT32_C(0x5557464F)
-#define BOOT_REQUEST_CONFIRM UINT32_C(0x4346574F)
+#include "../../Bootloader/Inc/boot_image.h"
 
 /* USER CODE END Includes */
 
@@ -198,7 +198,17 @@ typedef struct __attribute__((packed)) {
 
 _Static_assert(sizeof(fw_version_response_t) == 60U, "FW version response size changed");
 
+enum {
+  FW_PRESENT_PENDING = 0x40U,
+  FW_PRESENT_EXTENDED = 0x80U,
+  FW_VALID_CONFIRMED = 0x40U,
+  FW_VALID_PERIPHERALS = 0x80U,
+  FW_CAN_MASK = 0x3CU,
+  FW_CONFIRM_MS = 2000U,
+};
+
 static fw_version_response_t fw_version_response;
+static volatile bool fw_confirm_allowed;
 static volatile bool fw_version_collecting = false;
 static volatile uint32_t fw_version_deadline = 0U;
 static volatile uint32_t fw_version_next_request = 0U;
@@ -216,18 +226,27 @@ static uint32_t fw_version_crc32c(const void * source, uint32_t length)
 
 static void fw_version_load_main_slot(uint32_t slot)
 {
-  const uint32_t app_base = slot == 0U ? UINT32_C(0x08008000) : UINT32_C(0x08040000);
-  const uint32_t metadata_base = slot == 0U ? UINT32_C(0x08078000) : UINT32_C(0x08078800);
+  const uint32_t app_base = slot == 0U ? BOOT_SLOT_A_BASE : BOOT_SLOT_B_BASE;
+  const uint32_t metadata_base = slot == 0U ? BOOT_METADATA_SLOT_A_BASE : BOOT_METADATA_SLOT_B_BASE;
   const fw_version_t * version = (const fw_version_t *)(app_base + UINT32_C(0x400));
-  const uint32_t * metadata = (const uint32_t *)metadata_base;
-  if (version->magic == FW_VERSION_MAGIC) {
-    fw_version_response.present_mask |= (uint8_t)(1U << slot);
-    fw_version_response.entry[slot].build_id = version->build_id;
-  }
-  if (metadata[0] == UINT32_C(0x3157464F) && metadata[3] == 4U && version->magic == FW_VERSION_MAGIC) {
+  const boot_image_metadata_t * metadata = (const boot_image_metadata_t *)metadata_base;
+  if (version->magic != FW_VERSION_MAGIC) return;
+  fw_version_response.present_mask |= (uint8_t)(1U << slot);
+  fw_version_response.entry[slot].build_id = version->build_id;
+  if (version->build_id == 0U || metadata->magic != BOOT_IMAGE_METADATA_MAGIC ||
+      metadata->format_version != BOOT_IMAGE_METADATA_FORMAT || metadata->record_size != sizeof(*metadata) ||
+      metadata->slot != slot || metadata->image_base != app_base || metadata->image_size < 0x408U ||
+      metadata->image_size > BOOT_SLOT_A_SIZE ||
+      fw_version_crc32c(metadata, offsetof(boot_image_metadata_t, record_crc32c)) != metadata->record_crc32c) return;
+  if (metadata->state == BOOT_IMAGE_STATE_CONFIRMED) {
     fw_version_response.valid_mask |= (uint8_t)(1U << slot);
-    fw_version_response.entry[slot].image_crc32c = metadata[7];
+    if (slot == fw_version_response.active_slot) fw_version_response.valid_mask |= FW_VALID_CONFIRMED;
+  } else if (metadata->state == BOOT_IMAGE_STATE_PENDING && slot == fw_version_response.active_slot) {
+    fw_version_response.present_mask |= FW_PRESENT_PENDING;
+  } else {
+    return;
   }
+  fw_version_response.entry[slot].image_crc32c = metadata->image_crc32c;
 }
 
 static void fw_version_request_missing(void)
@@ -254,16 +273,19 @@ static void fw_version_request_missing(void)
 
 static void fw_version_start(void)
 {
+  fw_confirm_allowed = false;
+  fw_version_collecting = false;
   memset(&fw_version_response, 0, sizeof(fw_version_response));
   memcpy(fw_version_response.magic, "FWVR", 4U);
   fw_version_response.format = 1U;
+  fw_version_response.present_mask = FW_PRESENT_EXTENDED;
   fw_version_response.active_slot = SCB->VTOR >= UINT32_C(0x08040000) ? 1U : 0U;
   fw_version_load_main_slot(0U);
   fw_version_load_main_slot(1U);
   const uint32_t now = HAL_GetTick();
-  fw_version_collecting = true;
   fw_version_deadline = now + 250U;
   fw_version_next_request = now + 40U;
+  fw_version_collecting = true;
   fw_version_request_missing();
 }
 
@@ -276,6 +298,7 @@ static bool fw_version_can_rx(FDCAN_HandleTypeDef * hfdcan, uint32_t identifier,
   else if (hfdcan->Instance == FDCAN2 && identifier == 0x671U) index = 4U;
   else if ((hfdcan->Instance == FDCAN1 || hfdcan->Instance == FDCAN2) && identifier == 0x6C4U) index = 5U;
   else return false;
+  if (fw_version_response.valid_mask & (1U << index)) return true;
   memcpy(&fw_version_response.entry[index], data, 8U);
   fw_version_response.present_mask |= (uint8_t)(1U << index);
   if (fw_version_response.entry[index].build_id != 0U) fw_version_response.valid_mask |= (uint8_t)(1U << index);
@@ -284,7 +307,10 @@ static bool fw_version_can_rx(FDCAN_HandleTypeDef * hfdcan, uint32_t identifier,
 
 static void fw_version_process(void)
 {
-  if (!fw_version_collecting) return;
+  if (!fw_version_collecting) {
+    if (fw_confirm_allowed && HAL_GetTick() - fw_version_deadline >= FW_CONFIRM_MS) fw_confirm_allowed = false;
+    return;
+  }
   const uint32_t now = HAL_GetTick();
   if ((int32_t)(now - fw_version_deadline) < 0) {
     if ((int32_t)(now - fw_version_next_request) >= 0) {
@@ -294,9 +320,23 @@ static void fw_version_process(void)
     return;
   }
   if (huart2.gState != HAL_UART_STATE_READY) return;
+  // UART割り込みで次の照会が始まっても、送信する内容と確定判定を混ぜない。
+  __disable_irq();
+  if (!fw_version_collecting || (int32_t)(now - fw_version_deadline) < 0) {
+    __enable_irq();
+    return;
+  }
   fw_version_collecting = false;
-  fw_version_response.crc32c = fw_version_crc32c(&fw_version_response, sizeof(fw_version_response) - sizeof(uint32_t));
-  (void)HAL_UART_Transmit(&huart2, (uint8_t *)&fw_version_response, sizeof(fw_version_response), 20U);
+  fw_version_response_t response = fw_version_response;
+  __enable_irq();
+  if ((response.valid_mask & FW_CAN_MASK) == FW_CAN_MASK) response.valid_mask |= FW_VALID_PERIPHERALS;
+  response.crc32c = fw_version_crc32c(&response, sizeof(response) - sizeof(uint32_t));
+  if (HAL_UART_Transmit(&huart2, (uint8_t *)&response, sizeof(response), 20U) == HAL_OK &&
+      (response.present_mask & FW_PRESENT_PENDING) && (response.valid_mask & FW_VALID_PERIPHERALS)) {
+    __disable_irq();
+    if (!fw_version_collecting && !fw_gateway_active) fw_confirm_allowed = true;
+    __enable_irq();
+  }
 }
 
 static void fw_gateway_send_uart_reply(void)
@@ -1106,7 +1146,8 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef * hfdcan, uint32_t RxFifo0ITs
     if (fw_update_gateway_can_rx(hfdcan, RxHeader.Identifier, RxData)) {
       continue;
     }
-    if (fw_version_can_rx(hfdcan, RxHeader.Identifier, RxData)) {
+    if (RxHeader.IdType == FDCAN_STANDARD_ID && RxHeader.RxFrameType == FDCAN_DATA_FRAME &&
+        RxHeader.DataLength == FDCAN_DLC_BYTES_8 && fw_version_can_rx(hfdcan, RxHeader.Identifier, RxData)) {
       continue;
     }
     if (fw_gateway_active && hfdcan->Instance == FDCAN1 && RxHeader.Identifier == 0x634U) {
@@ -1351,7 +1392,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef * huart)
           NVIC_SystemReset();
         } else if (gateway_command == 4U) {
           request_main_bootloader(BOOT_REQUEST_UPDATE);
-        } else if (gateway_command == 5U) {
+        } else if (gateway_command == 5U && fw_confirm_allowed && HAL_GetTick() - fw_version_deadline < FW_CONFIRM_MS) {
           request_main_bootloader(BOOT_REQUEST_CONFIRM);
         }
       } else if (checksum_ok) {
