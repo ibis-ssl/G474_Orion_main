@@ -1,3 +1,5 @@
+> **開発先を [ibis-ssl/robots](https://github.com/ibis-ssl/robots/tree/main/orion/main) に移しました。** 変更・不具合報告・最新の資料の確認には移行先を使ってください。
+
 # G474_Orion_main
 
 OrionのMain基板（STM32G474）のファームウェア。
