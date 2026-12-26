@@ -368,12 +368,8 @@ inline void parseCanCmd(uint16_t rx_can_id, uint8_t rx_data[], can_raw_t * can_r
 
 static void sendKickCmd(RobotCommandV2 * ai_cmd, system_t * sys, can_raw_t * can_raw)
 {
-  if (ai_cmd->kick_power <= 0) {
-    return;
-  }
-
   if (sys->kick_state == 0) {
-    if (can_raw->ball_detection[0] == 0) {
+    if (ai_cmd->kick_power <= 0 || can_raw->ball_detection[0] == 0) {
       return;
     }
 
@@ -384,7 +380,8 @@ static void sendKickCmd(RobotCommandV2 * ai_cmd, system_t * sys, can_raw_t * can
     sys->kick_state = 1;
 
   } else {
-    // 0.5s以上待ち、ボールセンサーがクリアされるまでキックできないようにする
+    // コンデンサの充電のため0.5s以上待ち、ボールセンサーがクリアされるまでキックできないようにする
+    // 充電はキック指令と関係なく進むので、キック指令がない間も数える
     if (sys->kick_state > 0.5 * MAIN_LOOP_CYCLE) {
       // end kick
       if (can_raw->ball_detection[0] == 0) {
